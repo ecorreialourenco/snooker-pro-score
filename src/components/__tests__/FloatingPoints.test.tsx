@@ -10,6 +10,6 @@ describe("FloatingPoints", () => {
 
   it("shows foul label when isFoul is true", () => {
     render(<FloatingPoints points={4} isFoul />);
-    expect(screen.getByText("FALTA!")).toBeTruthy();
+    expect(screen.getByText("game.foul")).toBeTruthy();
   });
 });

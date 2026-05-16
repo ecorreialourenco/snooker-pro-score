@@ -1,6 +1,10 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
-import { Player, Game } from "../types";
-import { StorageService } from "../services/StorageService";
+
+import { DEFAULT_LOCALE } from "@/constants/locale";
+import { createInitialFrameState } from "@/features/game-play";
+import i18n from "@/i18n/config";
+import { StorageService } from "@/services/StorageService";
+import { Player, Game } from "@/types";
 
 interface SnookerContextType {
   players: Player[];
@@ -9,13 +13,11 @@ interface SnookerContextType {
   loading: boolean;
   language: string;
 
-  // Player methods
   addPlayer: (name: string) => Promise<void>;
   removePlayer: (playerId: string) => Promise<void>;
   updatePlayer: (player: Player) => Promise<void>;
   getPlayerById: (playerId: string) => Player | undefined;
 
-  // Game methods
   createGame: (
     player1Id: string,
     player2Id: string,
@@ -25,16 +27,33 @@ interface SnookerContextType {
   ) => Promise<void>;
   updateGame: (game: Game) => Promise<void>;
   pauseGame: (game: Game) => Promise<void>;
+  resumeGame: (gameId: string) => Promise<void>;
   getCurrentGame: () => Game | null;
   setCurrentGame: (gameId: string | null) => Promise<void>;
   getPlayerGames: (playerId: string) => Game[];
   getPausedGames: () => Game[];
 
-  // Language methods
   setLanguage: (lang: string) => Promise<void>;
 }
 
 const SnookerContext = createContext<SnookerContextType | undefined>(undefined);
+
+const syncGamesState = (
+  updatedGames: Game[],
+  gameId: string | null,
+  setGames: React.Dispatch<React.SetStateAction<Game[]>>,
+  setCurrentGameState: React.Dispatch<React.SetStateAction<Game | null>>,
+) => {
+  setGames(updatedGames);
+  if (gameId === null) {
+    setCurrentGameState(null);
+    return;
+  }
+  const game = updatedGames.find((g) => g.id === gameId);
+  if (game) {
+    setCurrentGameState(game);
+  }
+};
 
 export const SnookerProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
@@ -43,9 +62,8 @@ export const SnookerProvider: React.FC<{ children: React.ReactNode }> = ({
   const [games, setGames] = useState<Game[]>([]);
   const [currentGame, setCurrentGameState] = useState<Game | null>(null);
   const [loading, setLoading] = useState(true);
-  const [language, setLanguageState] = useState<string>("pt-PT");
+  const [language, setLanguageState] = useState<string>(DEFAULT_LOCALE);
 
-  // Initialize data from storage
   useEffect(() => {
     const initializeData = async () => {
       try {
@@ -59,8 +77,8 @@ export const SnookerProvider: React.FC<{ children: React.ReactNode }> = ({
         setPlayers(loadedPlayers);
         setGames(loadedGames);
         setLanguageState(loadedLanguage);
+        await i18n.changeLanguage(loadedLanguage);
 
-        // Load any in-progress game
         const inProgressGame = loadedGames.find(
           (g) => g.status === "in-progress",
         );
@@ -77,6 +95,20 @@ export const SnookerProvider: React.FC<{ children: React.ReactNode }> = ({
     initializeData();
   }, []);
 
+  const refreshPlayers = async () => {
+    setPlayers(await StorageService.getPlayers());
+  };
+
+  const refreshGames = async (activeGameId?: string | null) => {
+    const updatedGames = await StorageService.getGames();
+    syncGamesState(
+      updatedGames,
+      activeGameId ?? currentGame?.id ?? null,
+      setGames,
+      setCurrentGameState,
+    );
+  };
+
   const addPlayer = async (name: string) => {
     const newPlayer: Player = {
       id: Date.now().toString(),
@@ -88,25 +120,21 @@ export const SnookerProvider: React.FC<{ children: React.ReactNode }> = ({
     };
 
     await StorageService.savePlayer(newPlayer);
-    const updatedPlayers = await StorageService.getPlayers();
-    setPlayers(updatedPlayers);
+    await refreshPlayers();
   };
 
   const removePlayer = async (playerId: string) => {
     await StorageService.deletePlayer(playerId);
-    const updatedPlayers = await StorageService.getPlayers();
-    setPlayers(updatedPlayers);
+    await refreshPlayers();
   };
 
   const updatePlayer = async (player: Player) => {
     await StorageService.savePlayer(player);
-    const updatedPlayers = await StorageService.getPlayers();
-    setPlayers(updatedPlayers);
+    await refreshPlayers();
   };
 
-  const getPlayerById = (playerId: string) => {
-    return players.find((p) => p.id === playerId);
-  };
+  const getPlayerById = (playerId: string) =>
+    players.find((p) => p.id === playerId);
 
   const createGame = async (
     player1Id: string,
@@ -128,6 +156,7 @@ export const SnookerProvider: React.FC<{ children: React.ReactNode }> = ({
       currentPlayerId: startedById,
       gameMode,
       timePerTurn,
+      frameState: createInitialFrameState(),
     };
 
     await StorageService.saveGame(newGame);
@@ -140,7 +169,7 @@ export const SnookerProvider: React.FC<{ children: React.ReactNode }> = ({
     await StorageService.saveGame(game);
     const updatedGames = await StorageService.getGames();
     setGames(updatedGames);
-    if (updatedGames.find((g) => g.id === game.id)) {
+    if (updatedGames.some((g) => g.id === game.id)) {
       setCurrentGameState(game);
     }
   };
@@ -153,31 +182,46 @@ export const SnookerProvider: React.FC<{ children: React.ReactNode }> = ({
     setCurrentGameState(null);
   };
 
+  const resumeGame = async (gameId: string) => {
+    const game = games.find((g) => g.id === gameId);
+    if (!game || game.status !== "paused") return;
+
+    const resumedGame: Game = {
+      ...game,
+      status: "in-progress",
+      frameState: game.frameState ?? createInitialFrameState(),
+    };
+
+    await StorageService.saveGame(resumedGame);
+    const updatedGames = await StorageService.getGames();
+    setGames(updatedGames);
+    setCurrentGameState(resumedGame);
+  };
+
   const getCurrentGame = () => currentGame;
 
   const setCurrentGame = async (gameId: string | null) => {
     if (gameId === null) {
       setCurrentGameState(null);
-    } else {
-      const game = games.find((g) => g.id === gameId);
-      if (game) {
-        setCurrentGameState(game);
-      }
+      return;
+    }
+
+    const game = games.find((g) => g.id === gameId);
+    if (game) {
+      setCurrentGameState(game);
     }
   };
 
-  const getPlayerGames = (playerId: string) => {
-    return games.filter(
+  const getPlayerGames = (playerId: string) =>
+    games.filter(
       (g) => g.player1Id === playerId || g.player2Id === playerId,
     );
-  };
 
-  const getPausedGames = () => {
-    return games.filter((g) => g.status === "paused");
-  };
+  const getPausedGames = () => games.filter((g) => g.status === "paused");
 
   const setLanguage = async (lang: string) => {
     setLanguageState(lang);
+    await i18n.changeLanguage(lang);
     await StorageService.setLanguage(lang);
   };
 
@@ -194,6 +238,7 @@ export const SnookerProvider: React.FC<{ children: React.ReactNode }> = ({
     createGame,
     updateGame,
     pauseGame,
+    resumeGame,
     getCurrentGame,
     setCurrentGame,
     getPlayerGames,

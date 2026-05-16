@@ -1,5 +1,14 @@
 import { BallType } from "../utils/SnookerCalculator";
 
+export type FrameTarget = "red" | "color" | "sequence";
+
+export type FrameState = {
+  redsLeft: number;
+  target: FrameTarget;
+  sequenceIndex: number;
+  pocketedColors: BallType[];
+};
+
 export type Player = {
   id: string;
   name: string;
@@ -32,5 +41,6 @@ export type Game = {
   status: "in-progress" | "completed" | "paused";
   currentPlayerId: string;
   gameMode: GameModeType;
-  timePerTurn?: number; // em segundos
+  timePerTurn?: number;
+  frameState?: FrameState;
 };

@@ -2,7 +2,7 @@ import React from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react-native";
 import { GameScreen } from "../GameScreen";
 
-const mockSetCurrentGame = jest.fn().mockResolvedValue(undefined);
+const mockResumeGame = jest.fn().mockResolvedValue(undefined);
 
 jest.mock("../../context/SnookerContext", () => {
   const { createPlayer, createGame } = require("../../test-utils/fixtures");
@@ -14,7 +14,8 @@ jest.mock("../../context/SnookerContext", () => {
       ],
       currentGame: null,
       createGame: jest.fn(),
-      setCurrentGame: mockSetCurrentGame,
+      resumeGame: mockResumeGame,
+      setCurrentGame: jest.fn(),
       pauseGame: jest.fn(),
       getPausedGames: () => [
         createGame({
@@ -36,7 +37,7 @@ describe("GameScreen paused games", () => {
     fireEvent.press(screen.getByText("20 - 15"));
 
     await waitFor(() => {
-      expect(mockSetCurrentGame).toHaveBeenCalledWith("paused-1");
+      expect(mockResumeGame).toHaveBeenCalledWith("paused-1");
     });
   });
 });

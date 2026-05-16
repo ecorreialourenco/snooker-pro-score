@@ -8,7 +8,9 @@ const LANGUAGE_KEY = "@snooker_language";
 // In-memory fallback
 let playersCache: Player[] = [];
 let gamesCache: Game[] = [];
-let languageCache: string = "pt-PT";
+import { DEFAULT_LOCALE } from "../constants/locale";
+
+let languageCache: string = DEFAULT_LOCALE;
 
 export const StorageService = {
   // Players

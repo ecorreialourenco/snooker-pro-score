@@ -1,3 +1,4 @@
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   Pressable,
   StyleSheet,
@@ -6,60 +7,51 @@ import {
   ScrollView,
   Alert,
 } from "react-native";
-import {
-  BallType,
-  RED_BALL_COUNT,
-  SnookerCalculator,
-} from "../utils/SnookerCalculator";
-import React, { useState, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
-import { FloatingPoints } from "../components/FloatingPoints";
-import ScoreCard from "../components/ScoreCard";
-import { useSnooker } from "../context/SnookerContext";
-import { BACKGROUND_COLOR, TEXT_COLOR } from "../colorPallet";
-import { Game } from "../types";
+import { FloatingPoints } from "@/components/FloatingPoints";
+import ScoreCard from "@/components/ScoreCard";
+import { useSnooker } from "@/context/SnookerContext";
+import {
+  applyShot,
+  COLOR_SEQUENCE,
+  getFrameState,
+  isBallDisabled,
+  switchPlayer,
+  withFrameState,
+} from "@/features/game-play";
+import { BallType, SnookerCalculator } from "@/utils/SnookerCalculator";
+import { Game } from "@/types";
+import { colors, spacing } from "@/theme";
+import type { ShotFeedback } from "@/features/game-play/GameEngine";
+
+type GamePlayingScreenProps = {
+  game: Game;
+  onFinish: () => Promise<void> | void;
+  onBack: () => Promise<void> | void;
+  onPause: (game: Game) => Promise<void> | void;
+};
+
+const POINTS_FEEDBACK_MS = 1500;
 
 export const GamePlayingScreen = ({
   game,
   onFinish,
   onBack,
   onPause,
-}: {
-  game: Game;
-  onFinish: () => Promise<void> | void;
-  onBack: () => Promise<void> | void;
-  onPause: () => Promise<void> | void;
-}) => {
+}: GamePlayingScreenProps) => {
   const { t } = useTranslation();
   const { players, updateGame } = useSnooker();
-  const [redsLeft, setRedsLeft] = useState(RED_BALL_COUNT);
-  const [target, setTarget] = useState<"red" | "color" | "sequence">("red");
-  const [sequenceIndex, setSequenceIndex] = useState(0); // 0 = Amarela, 1 = Verde...
-  const [lastPoints, setLastPoints] = useState<number | null>(null);
-  const [lastPointsPlayer, setLastPointsPlayer] = useState<
-    "player1" | "player2" | null
-  >(null);
-  const [lastPointsIsFoul, setLastPointsIsFoul] = useState(false);
-  const [pocketedColors, setPocketedColors] = useState<Set<BallType>>(
-    new Set(),
-  );
-  const colorOrder: BallType[] = [
-    "yellow",
-    "green",
-    "brown",
-    "blue",
-    "pink",
-    "black",
-  ];
-
-  const [timeLeft, setTimeLeft] = useState<number>(game.timePerTurn || 60);
-  const [timerKey, setTimerKey] = useState<string>(
-    game.id + game.currentPlayerId,
-  );
+  const [frameState, setFrameState] = useState(() => getFrameState(game));
+  const [lastFeedback, setLastFeedback] = useState<ShotFeedback | null>(null);
+  const [timeLeft, setTimeLeft] = useState(game.timePerTurn || 60);
   const clearPointsTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
+
+  useEffect(() => {
+    setFrameState(getFrameState(game));
+  }, [game.id, game.frameState]);
 
   useEffect(() => {
     return () => {
@@ -75,8 +67,7 @@ export const GamePlayingScreen = ({
     const interval = setInterval(() => {
       setTimeLeft((prev) => {
         if (prev <= 1) {
-          // Tempo acabou - marcar como falta automática
-          handleBallSelected(null);
+          void handleBallSelected(null);
           return game.timePerTurn || 60;
         }
         return prev - 1;
@@ -86,145 +77,116 @@ export const GamePlayingScreen = ({
     return () => clearInterval(interval);
   }, [game.gameMode, game.currentPlayerId, game.timePerTurn]);
 
-  // Reset timer quando o turno muda
   useEffect(() => {
-    const newKey = game.id + game.currentPlayerId;
-    if (newKey !== timerKey) {
-      setTimerKey(newKey);
-      setTimeLeft(game.timePerTurn || 60);
+    setTimeLeft(game.timePerTurn || 60);
+  }, [game.currentPlayerId, game.id, game.timePerTurn]);
+
+  const showFeedback = useCallback((feedback: ShotFeedback) => {
+    setLastFeedback(feedback);
+    if (clearPointsTimeoutRef.current) {
+      clearTimeout(clearPointsTimeoutRef.current);
     }
-  }, [game.currentPlayerId, game.id]);
+    clearPointsTimeoutRef.current = setTimeout(() => {
+      setLastFeedback(null);
+      clearPointsTimeoutRef.current = null;
+    }, POINTS_FEEDBACK_MS);
+  }, []);
+
+  const persistGame = async (updatedGame: Game, nextFrameState: typeof frameState) => {
+    const gameWithFrame = withFrameState(updatedGame, nextFrameState);
+    setFrameState(nextFrameState);
+    await updateGame(gameWithFrame);
+  };
+
+  const handleBallSelected = async (ballType: BallType | null) => {
+    const result = applyShot(game, frameState, ballType);
+    showFeedback(result.feedback);
+
+    if (result.gameComplete) {
+      Alert.alert(t("game.finishGame"), t("game.allBallsPocketed"));
+      onFinish();
+    }
+
+    await persistGame(result.game, result.frameState);
+  };
+
+  const handleSwitchPlayer = async () => {
+    const updatedGame = switchPlayer(game);
+    await persistGame(updatedGame, frameState);
+  };
+
+  const handlePause = async () => {
+    await onPause(withFrameState(game, frameState));
+  };
 
   const player1 = players.find((p) => p.id === game.player1Id);
   const player2 = players.find((p) => p.id === game.player2Id);
   const allBalls = SnookerCalculator.getAllBalls();
 
   const pointsOnTable = SnookerCalculator.calculatePointsOnTable(
-    redsLeft,
-    target,
-    target === "sequence" ? sequenceIndex : 0,
+    frameState.redsLeft,
+    frameState.target,
+    frameState.target === "sequence" ? frameState.sequenceIndex : 0,
   );
 
-  const isBallDisabled = (type: BallType) => {
-    if (type === "red" && redsLeft === 0) return true;
-    if (type !== "red" && pocketedColors.has(type)) return true;
-
-    return false;
+  const getNextTargetLabel = (): string => {
+    if (frameState.target === "red") return t("game.colors.red");
+    if (frameState.target === "color") return t("game.colors.any");
+    const colorMap: Record<BallType, string> = {
+      red: t("game.colors.red"),
+      yellow: t("game.colors.yellow"),
+      green: t("game.colors.green"),
+      brown: t("game.colors.brown"),
+      blue: t("game.colors.blue"),
+      pink: t("game.colors.pink"),
+      black: t("game.colors.black"),
+    };
+    return colorMap[COLOR_SEQUENCE[frameState.sequenceIndex]] ?? t("game.colors.any");
   };
 
-  const handleBallSelected = async (ballType: BallType | null) => {
-    const updatedGame = { ...game };
-    const currentPlayerIsP1 = game.currentPlayerId === game.player1Id;
-
-    let isFoul = false;
-
-    if (ballType === null) {
-      isFoul = true;
-    } else {
-      if (target === "red" && ballType !== "red") isFoul = true;
-      if (target === "sequence" && ballType !== colorOrder[sequenceIndex])
-        isFoul = true;
-    }
-
-    if (isFoul) {
-      const penalty = Math.max(
-        4,
-        ballType ? SnookerCalculator.getBallPoints(ballType) : 4,
-      );
-      if (currentPlayerIsP1) updatedGame.player2Score += penalty;
-      else updatedGame.player1Score += penalty;
-      setLastPoints(penalty);
-      setLastPointsIsFoul(true);
-      setLastPointsPlayer(currentPlayerIsP1 ? "player1" : "player2");
-
-      updatedGame.currentPlayerId = currentPlayerIsP1
-        ? game.player2Id
-        : game.player1Id;
-
-      if (redsLeft > 0) setTarget("red");
-    } else {
-      const points = SnookerCalculator.getBallPoints(ballType!);
-      if (currentPlayerIsP1) updatedGame.player1Score += points;
-      else updatedGame.player2Score += points;
-      setLastPoints(points);
-      setLastPointsIsFoul(false);
-      setLastPointsPlayer(currentPlayerIsP1 ? "player1" : "player2");
-
-      if (target === "sequence" && ballType !== "red" && ballType !== null) {
-        setPocketedColors((prev) => new Set(prev).add(ballType));
-      }
-
-      if (ballType === "red") {
-        setRedsLeft((prev) => prev - 1);
-        setTarget("color");
-      } else if (target === "color") {
-        setTarget(redsLeft > 0 ? "red" : "sequence");
-        if (redsLeft === 0) setSequenceIndex(0);
-      } else if (target === "sequence") {
-        // AVANÇA A SEQUÊNCIA
-        if (sequenceIndex < colorOrder.length - 1) {
-          setSequenceIndex((prev) => prev + 1);
-        } else {
-          Alert.alert(t("game.finishGame"), t("game.allBallsPocketed"));
-          onFinish();
-        }
-      }
-    }
-
-    if (clearPointsTimeoutRef.current) {
-      clearTimeout(clearPointsTimeoutRef.current);
-    }
-    clearPointsTimeoutRef.current = setTimeout(() => {
-      setLastPoints(null);
-      setLastPointsPlayer(null);
-      setLastPointsIsFoul(false);
-      clearPointsTimeoutRef.current = null;
-    }, 1500);
-
-    await updateGame(updatedGame);
-  };
-
-  const swicthPlayer = async () => {
-    const updatedGame = { ...game };
-    const currentPlayerIsP1 = game.currentPlayerId === game.player1Id;
-
-    updatedGame.currentPlayerId = currentPlayerIsP1
-      ? game.player2Id
-      : game.player1Id;
-
-    await updateGame(updatedGame);
-  };
-
-  const getNextTarget = (target: "red" | "color" | "sequence"): string => {
-    if (target === "red") {
-      return t("game.colors.red");
-    } else if (target === "color") {
-      // When a red ball is just pocketed, any color can be played
-      return t("game.colors.any");
-    } else if (target === "sequence") {
-      const colorMap: Record<BallType, string> = {
-        red: t("game.colors.red"),
-        yellow: t("game.colors.yellow"),
-        green: t("game.colors.green"),
-        brown: t("game.colors.brown"),
-        blue: t("game.colors.blue"),
-        pink: t("game.colors.pink"),
-        black: t("game.colors.black"),
-      };
-      return colorMap[colorOrder[sequenceIndex]] || "DESCONHECIDA";
-    }
-
-    return t("game.colors.any");
-  };
-
-  const getCurrentPlayer = (): string => {
-    const currentPlayerObj =
+  const getCurrentPlayerName = (): string => {
+    const current =
       game.currentPlayerId === game.player1Id ? player1 : player2;
     return (
-      currentPlayerObj?.name ||
+      current?.name ??
       (game.currentPlayerId === game.player1Id
         ? t("game.player1")
         : t("game.player2"))
+    );
+  };
+
+  const renderFloatingPoints = (side: "player1" | "player2") => {
+    if (!lastFeedback) return null;
+
+    const opponent: "player1" | "player2" =
+      lastFeedback.scoringPlayer === "player1" ? "player2" : "player1";
+
+    const showFoulOnFouler =
+      lastFeedback.isFoul && lastFeedback.scoringPlayer === side;
+    const showPenaltyOnOpponent =
+      lastFeedback.isFoul && opponent === side;
+
+    if (!showFoulOnFouler && !showPenaltyOnOpponent) {
+      if (lastFeedback.isFoul || lastFeedback.scoringPlayer !== side) {
+        return null;
+      }
+    }
+
+    return (
+      <View
+        style={[
+          styles.floatingPointsOverlay,
+          side === "player1"
+            ? styles.floatingPointsLeft
+            : styles.floatingPointsRight,
+        ]}
+      >
+        <FloatingPoints
+          points={lastFeedback.points}
+          duration={POINTS_FEEDBACK_MS}
+          isFoul={showFoulOnFouler}
+        />
+      </View>
     );
   };
 
@@ -237,54 +199,8 @@ export const GamePlayingScreen = ({
           game={game}
           isFinished={false}
         />
-        {lastPointsPlayer === "player1" && lastPoints !== null && (
-          <View
-            style={[styles.floatingPointsOverlay, styles.floatingPointsLeft]}
-          >
-            <FloatingPoints
-              points={lastPoints}
-              duration={1500}
-              isFoul={lastPointsIsFoul}
-            />
-          </View>
-        )}
-        {lastPointsPlayer === "player2" && lastPoints !== null && (
-          <View
-            style={[styles.floatingPointsOverlay, styles.floatingPointsRight]}
-          >
-            <FloatingPoints
-              points={lastPoints}
-              duration={1500}
-              isFoul={lastPointsIsFoul}
-            />
-          </View>
-        )}
-        {lastPointsIsFoul &&
-          lastPointsPlayer === "player1" &&
-          lastPoints !== null && (
-            <View
-              style={[styles.floatingPointsOverlay, styles.floatingPointsRight]}
-            >
-              <FloatingPoints
-                points={lastPoints}
-                duration={1500}
-                isFoul={false}
-              />
-            </View>
-          )}
-        {lastPointsIsFoul &&
-          lastPointsPlayer === "player2" &&
-          lastPoints !== null && (
-            <View
-              style={[styles.floatingPointsOverlay, styles.floatingPointsLeft]}
-            >
-              <FloatingPoints
-                points={lastPoints}
-                duration={1500}
-                isFoul={false}
-              />
-            </View>
-          )}
+        {renderFloatingPoints("player1")}
+        {renderFloatingPoints("player2")}
       </View>
 
       {game.gameMode === "timed" && (
@@ -299,13 +215,13 @@ export const GamePlayingScreen = ({
       )}
 
       <Text style={styles.infoText}>
-        {t("game.currentPlayer")}: {getCurrentPlayer()}
+        {t("game.currentPlayer")}: {getCurrentPlayerName()}
       </Text>
       <Text style={styles.infoText}>
-        {t("game.nextBall")}: {getNextTarget(target)}
+        {t("game.nextBall")}: {getNextTargetLabel()}
       </Text>
       <Text style={styles.infoText}>
-        {t("game.ballsRemaining")}: {redsLeft}
+        {t("game.ballsRemaining")}: {frameState.redsLeft}
       </Text>
 
       <View style={styles.infoBoard}>
@@ -316,8 +232,7 @@ export const GamePlayingScreen = ({
 
       <View style={styles.ballsGrid}>
         {allBalls.map((ball) => {
-          const disabled = isBallDisabled(ball.type);
-
+          const disabled = isBallDisabled(frameState, ball.type);
           return (
             <Pressable
               key={ball.type}
@@ -332,7 +247,7 @@ export const GamePlayingScreen = ({
               <Text
                 style={[
                   styles.ballText,
-                  ball.type === "black" && { color: "white" },
+                  ball.type === "black" && styles.blackBallText,
                 ]}
               >
                 {ball.value}
@@ -348,11 +263,11 @@ export const GamePlayingScreen = ({
         </Pressable>
       </View>
 
-      <Pressable style={styles.endRoundButton} onPress={swicthPlayer}>
+      <Pressable style={styles.endRoundButton} onPress={handleSwitchPlayer}>
         <Text style={styles.endRoundText}>{t("game.endRound")}</Text>
       </Pressable>
 
-      <Pressable style={styles.pauseButton} onPress={onPause}>
+      <Pressable style={styles.pauseButton} onPress={handlePause}>
         <Text style={styles.pauseText}>{t("game.pause")}</Text>
       </Pressable>
 
@@ -364,10 +279,14 @@ export const GamePlayingScreen = ({
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: BACKGROUND_COLOR, padding: 12 },
+  container: {
+    flex: 1,
+    backgroundColor: colors.background,
+    padding: spacing.md,
+  },
   scoreCardContainer: {
     position: "relative",
-    marginBottom: 12,
+    marginBottom: spacing.md,
   },
   floatingPointsOverlay: {
     position: "absolute",
@@ -376,18 +295,12 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
-  floatingPointsLeft: {
-    left: 0,
-    width: "50%",
-  },
-  floatingPointsRight: {
-    right: 0,
-    width: "50%",
-  },
+  floatingPointsLeft: { left: 0, width: "50%" },
+  floatingPointsRight: { right: 0, width: "50%" },
   infoText: {
-    color: "#FFD700",
+    color: colors.gold,
     textAlign: "center",
-    marginBottom: 6,
+    marginBottom: spacing.xs,
     fontWeight: "bold",
     fontSize: 13,
   },
@@ -396,7 +309,7 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
     justifyContent: "center",
     gap: 10,
-    marginBottom: 12,
+    marginBottom: spacing.md,
   },
   ballButton: {
     width: 65,
@@ -405,64 +318,53 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     borderWidth: 2,
-    borderColor: "#fff",
+    borderColor: colors.white,
   },
-  disabledBall: {
-    opacity: 0.4,
-    borderColor: "#666",
-  },
+  disabledBall: { opacity: 0.4, borderColor: colors.disabled },
   ballText: { fontWeight: "bold", fontSize: 18 },
+  blackBallText: { color: colors.white },
   foulButton: {
-    backgroundColor: "#8B0000",
+    backgroundColor: colors.danger,
     width: "100%",
     borderRadius: 10,
     height: 50,
   },
-  foulText: { color: "white", fontWeight: "bold" },
-  finishButton: {
-    backgroundColor: "#FFD700",
-    padding: 12,
-    borderRadius: 10,
-    alignItems: "center",
-    marginBottom: 8,
-  },
-  finishButtonText: { color: "#000", fontWeight: "bold", fontSize: 13 },
+  foulText: { color: colors.white, fontWeight: "bold" },
   endRoundButton: {
-    backgroundColor: "#FFD700",
-    padding: 12,
+    padding: spacing.md,
     borderRadius: 10,
     alignItems: "center",
-    marginBottom: 8,
+    marginBottom: spacing.sm,
+    backgroundColor: colors.gold,
   },
-  endRoundText: { color: "#000", fontWeight: "bold", fontSize: 13 },
+  endRoundText: { color: colors.black, fontWeight: "bold", fontSize: 13 },
   pauseButton: {
-    backgroundColor: "#FF8C00",
-    padding: 12,
+    backgroundColor: colors.warning,
+    padding: spacing.md,
     borderRadius: 10,
     alignItems: "center",
-    marginBottom: 8,
+    marginBottom: spacing.sm,
   },
-  pauseText: { color: "#FFF", fontWeight: "bold", fontSize: 13 },
+  pauseText: { color: colors.white, fontWeight: "bold", fontSize: 13 },
   endGameButton: {
-    backgroundColor: "#8B0000",
-    padding: 12,
+    backgroundColor: colors.danger,
+    padding: spacing.md,
     borderRadius: 10,
     alignItems: "center",
-    marginBottom: 8,
+    marginBottom: spacing.sm,
   },
-  endGameText: { color: "#FFD700", fontWeight: "bold", fontSize: 13 },
-
+  endGameText: { color: colors.gold, fontWeight: "bold", fontSize: 13 },
   infoBoard: {
     backgroundColor: "rgba(0,0,0,0.3)",
-    padding: 8,
+    padding: spacing.sm,
     borderRadius: 8,
     marginBottom: 10,
     alignItems: "center",
     borderWidth: 1,
-    borderColor: "#FFD700",
+    borderColor: colors.gold,
   },
   pointsOnTableText: {
-    color: "#FFD700",
+    color: colors.gold,
     fontSize: 14,
     fontWeight: "bold",
   },
@@ -473,14 +375,14 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     alignItems: "center",
     borderWidth: 2,
-    borderColor: "#FFD700",
+    borderColor: colors.gold,
   },
   timerWarning: {
     backgroundColor: "rgba(139,0,0,0.6)",
     borderColor: "#FF4444",
   },
   timerText: {
-    color: "#FFD700",
+    color: colors.gold,
     fontSize: 18,
     fontWeight: "bold",
     fontFamily: "Courier New",

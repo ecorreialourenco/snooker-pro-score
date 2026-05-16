@@ -1,4 +1,5 @@
 import React, { useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import { Animated, StyleSheet, Text } from "react-native";
 
 interface FloatingPointsProps {
@@ -12,6 +13,7 @@ export const FloatingPoints = ({
   duration = 1500,
   isFoul = false,
 }: FloatingPointsProps) => {
+  const { t } = useTranslation();
   const translateY = React.useRef(new Animated.Value(0)).current;
   const opacity = React.useRef(new Animated.Value(1)).current;
 
@@ -41,7 +43,7 @@ export const FloatingPoints = ({
       ]}
     >
       {isFoul ? (
-        <Text style={styles.foulText}>FALTA!</Text>
+        <Text style={styles.foulText}>{t("game.foul")}</Text>
       ) : (
         <Text style={styles.pointsText}>+{points}</Text>
       )}

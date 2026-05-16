@@ -16,15 +16,15 @@ A mobile snooker scoring and player management app built with **React Native** a
 
 ## Tech stack
 
-| Layer | Technology |
-|-------|------------|
-| Framework | [Expo](https://expo.dev/) ~55, React Native 0.83 |
-| Language | TypeScript |
-| Navigation | React Navigation (native stack + bottom tabs) |
-| State | React Context (`SnookerContext`) |
-| Persistence | `@react-native-async-storage/async-storage` |
-| i18n | i18next / react-i18next |
-| Testing | Jest, React Testing Library |
+| Layer       | Technology                                       |
+| ----------- | ------------------------------------------------ |
+| Framework   | [Expo](https://expo.dev/) ~55, React Native 0.83 |
+| Language    | TypeScript                                       |
+| Navigation  | React Navigation (native stack + bottom tabs)    |
+| State       | React Context (`SnookerContext`)                 |
+| Persistence | `@react-native-async-storage/async-storage`      |
+| i18n        | i18next / react-i18next                          |
+| Testing     | Jest, React Testing Library                      |
 
 ## Project structure
 
@@ -66,7 +66,6 @@ npm install
 npm start          # Expo dev server (scan QR with Expo Go)
 npm run ios        # Open iOS simulator
 npm run android    # Open Android emulator
-npm run web        # Run in the browser
 ```
 
 ## Testing
@@ -83,15 +82,15 @@ Tests live next to source files under `src/**/__tests__/`. Coverage thresholds a
 
 Scoring follows standard British snooker ball values:
 
-| Ball | Points |
-|------|--------|
-| Red | 1 |
-| Yellow | 2 |
-| Green | 3 |
-| Brown | 4 |
-| Blue | 5 |
-| Pink | 6 |
-| Black | 7 |
+| Ball   | Points |
+| ------ | ------ |
+| Red    | 1      |
+| Yellow | 2      |
+| Green  | 3      |
+| Brown  | 4      |
+| Blue   | 5      |
+| Pink   | 6      |
+| Black  | 7      |
 
 During a frame the app tracks reds remaining, the current target (red vs colour vs colour sequence), fouls, and per-player totals. Logic is centralised in `src/utils/SnookerCalculator.ts`.
 

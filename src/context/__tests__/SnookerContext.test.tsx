@@ -231,6 +231,29 @@ describe("SnookerContext", () => {
     expect(result.current.currentGame?.player1Score).toBe(42);
   });
 
+  it("resumes a paused game and sets status to in-progress", async () => {
+    const pausedGame = sampleGame({ id: "paused-1", status: "paused" });
+    const resumedGame = { ...pausedGame, status: "in-progress" as const };
+    mockStorage.getGames
+      .mockResolvedValueOnce([pausedGame])
+      .mockResolvedValueOnce([resumedGame]);
+
+    const { result } = renderHook(() => useSnooker(), {
+      wrapper,
+      detectHostComponentNames: false,
+    });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await act(async () => {
+      await result.current.resumeGame("paused-1");
+    });
+
+    expect(mockStorage.saveGame).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "in-progress" }),
+    );
+    expect(result.current.currentGame?.status).toBe("in-progress");
+  });
+
   it("pauses a game and clears current game", async () => {
     const game = sampleGame();
     const pausedGame = { ...game, status: "paused" as const };
